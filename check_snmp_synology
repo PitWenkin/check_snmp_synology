@@ -296,6 +296,9 @@ else
 	healthString="Synology $model (s/n:$serialNumber, $DSMVersion)"
 
 	DSMUpgradeAvailable=$(echo "$syno" | grep $OID_DSMUpgradeAvailable | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
+	if [[ -n "$ClientConfig" ]]; then
+		[[ "$DSMUpgradeAvailable" =~ ^[0-9]+$ ]] || snmp_failure
+	fi
 	case $DSMUpgradeAvailable in
 		"1")	DSMUpgradeAvailable="Available";	if [ "$checkDSMUpdate" = "yes" ]; then healthWarningStatus=1;		healthString="$healthString, DSM update available"; fi ;;
 		"2")	DSMUpgradeAvailable="Unavailable";;
@@ -316,7 +319,7 @@ else
 	if [[ -n "$ClientConfig" ]]; then
 		# Missing optional USB/UPS OIDs are handled by the existing checks.
 		# Mandatory numeric OIDs must not reach Bash arithmetic unchecked.
-		for value in "$systemStatus" "$temperature" "$powerStatus" "$systemFanStatus" "$CPUFanStatus" "$DSMUpgradeAvailable"; do
+		for value in "$systemStatus" "$temperature" "$powerStatus" "$systemFanStatus" "$CPUFanStatus"; do
 			[[ "$value" =~ ^[0-9]+$ ]] || snmp_failure
 		done
 		for value in "$model" "$serialNumber" "$DSMVersion"; do
