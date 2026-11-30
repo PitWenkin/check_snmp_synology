@@ -30,6 +30,9 @@ SNMPWALK=$(which snmpwalk)
 SNMPGET=$(which snmpget)
 
 SNMPVersion="3"
+AuthProtocol=""
+PrivProtocol=""
+ClientConfig=""
 SNMPV2Community="public"
 SNMPTimeout="10"
 warningTemperature="50"
@@ -106,6 +109,9 @@ usage()
 {
 	echo "usage: ./check_snmp_synology [OPTIONS] -u [user] -p [pass] -h [hostname]"
 	echo "options:"
+	echo "            -3 [config directory]    SNMPv3 authPriv using a private snmp.conf"
+	echo "            -a [auth protocol]       Net-SNMP authentication algorithm (authPriv default: SHA)"
+	echo "            -x [privacy protocol]    Net-SNMP privacy algorithm (authPriv default: AES)"
 	echo "            -u [snmp username]   	Username for SNMPv3"
 	echo "            -p [snmp password]   	Password for SNMPv3"
 	echo ""
@@ -137,8 +143,11 @@ if [ "$1" == "--help" ]; then
 	usage; exit 0
 fi
 
-while getopts 2:W:C:w:c:u:p:h:b:iUv OPTNAME; do
+while getopts :2:3:a:x:W:C:w:c:u:p:h:b:iUv OPTNAME; do
 	case "$OPTNAME" in
+		3)	ClientConfig="$OPTARG";;
+		a)	AuthProtocol="$OPTARG";;
+		x)	PrivProtocol="$OPTARG";;
 		u)	SNMPUser="$OPTARG";;
 		p)	SNMPPassword="$OPTARG";;
 		h)	hostname="$OPTARG";;
@@ -190,26 +199,55 @@ function checkDiskSpace () {
 	fi
 }
 
-if [ "$hostname" = "" ] || ([ "$SNMPVersion" = "3" ] && [ "$SNMPUser" = "" ]) || ([ "$SNMPVersion" = "3" ] && [ "$SNMPPassword" = "" ]) ; then
+snmp_failure() {
+	echo "CRITICAL - Problem with SNMP request, check user/password/host"
+	exit 2
+}
+
+snmp_query() {
+	local command=$1
+	shift
+	if [[ -n "$ClientConfig" ]]; then
+		# Restrict config lookup to the caller's private directory. In particular,
+		# do not expose passphrases with -A/-X or inherit a global persistent file.
+		env -u SNMP_PERSISTENT_FILE SNMPCONFPATH="$ClientConfig" \
+			SNMP_PERSISTENT_DIR="$ClientConfig" \
+			"$command" "${SNMPArgs[@]}" "$hostname" "$@" 2>/dev/null
+	else
+		"$command" "${SNMPArgs[@]}" "$hostname" "$@" 2>/dev/null
+	fi
+}
+
+if [[ -z "$hostname" || "$hostname" == -* ]]; then
 	usage
 else
-	if [ "$SNMPVersion" = "2" ] ; then
-		SNMPArgs=" -OQne -v 2c -c $SNMPV2Community -t $SNMPTimeout"
+	SNMPArgs=(-OQne -t "$SNMPTimeout")
+	if [[ -n "$ClientConfig" ]]; then
+		if [[ "$SNMPVersion" != 3 || -n "$SNMPUser" || -n "$SNMPPassword" ||
+			! -d "$ClientConfig" || ! -f "$ClientConfig/snmp.conf" ||
+			-L "$ClientConfig" || -L "$ClientConfig/snmp.conf" ||
+			$(stat -c '%u:%a' -- "$ClientConfig") != "$EUID:700" ||
+			$(stat -c '%u:%a' -- "$ClientConfig/snmp.conf") != "$EUID:600" ]]; then
+			echo "UNKNOWN - authPriv requires a private config directory (0700) with snmp.conf (0600)"
+			exit 3
+		fi
+		SNMPArgs+=(-v 3 -l authPriv -a "${AuthProtocol:-SHA}" -x "${PrivProtocol:-AES}")
+	elif [[ "$SNMPVersion" == 2 ]]; then
+		[[ -z "$AuthProtocol" && -z "$PrivProtocol" ]] || usage
+		SNMPArgs+=(-v 2c -c "$SNMPV2Community")
 	else
-		SNMPArgs=" -OQne -v 3 -u $SNMPUser -A $SNMPPassword -l authNoPriv -a MD5 -t $SNMPTimeout"
-		if [ ${#SNMPPassword} -lt "8" ] ; then
+		[[ -n "$SNMPUser" && -n "$SNMPPassword" && -z "$PrivProtocol" ]] || usage
+		if [[ ${#SNMPPassword} -lt 8 ]]; then
 			echo "snmpwalk:  (The supplied password is too short.)"
 			exit 1
 		fi
+		SNMPArgs+=(-v 3 -u "$SNMPUser" -A "$SNMPPassword" -l authNoPriv -a "${AuthProtocol:-MD5}")
 	fi
 
-	nbDisk=`$SNMPWALK $SNMPArgs $hostname $OID_diskID 2> /dev/null | wc -l `
-	if [ "$?" != "0" ] ; then
-		echo "CRITICAL - Problem with SNMP request, check user/password/host"
-		exit 2
-	fi
-
-	nbRAID=`$SNMPWALK $SNMPArgs $hostname $OID_RAIDName 2> /dev/null | wc -l `
+	disk_rows=$(snmp_query "$SNMPWALK" "$OID_diskID") || snmp_failure
+	raid_rows=$(snmp_query "$SNMPWALK" "$OID_RAIDName") || snmp_failure
+	nbDisk=$(grep -cF "$OID_diskID." <<<"$disk_rows")
+	nbRAID=$(grep -cF "$OID_RAIDName." <<<"$raid_rows")
 
 	for i in `seq 1 $nbDisk`;
 	do
@@ -241,13 +279,13 @@ else
 	fi
 	
 	if [ "$ups" = "yes" ] ; then
-		syno=`$SNMPGET $SNMPArgs $hostname $OID_model $OID_serialNumber $OID_DSMVersion $OID_systemStatus $OID_temperature $OID_powerStatus $OID_systemFanStatus $OID_CPUFanStatus $OID_disk $OID_RAID $OID_DSMUpgradeAvailable $OID_Usb $OID_UpsModel $OID_UpsSN $OID_UpsStatus $OID_UpsLoad $OID_UpsBatteryCharge $OID_UpsBatteryChargeWarning 2> /dev/null`
+		syno=$(snmp_query "$SNMPGET" $OID_model $OID_serialNumber $OID_DSMVersion $OID_systemStatus $OID_temperature $OID_powerStatus $OID_systemFanStatus $OID_CPUFanStatus $OID_disk $OID_RAID $OID_DSMUpgradeAvailable $OID_Usb $OID_UpsModel $OID_UpsSN $OID_UpsStatus $OID_UpsLoad $OID_UpsBatteryCharge $OID_UpsBatteryChargeWarning) || snmp_failure
 	else
-		syno=`$SNMPGET $SNMPArgs $hostname $OID_model $OID_serialNumber $OID_DSMVersion $OID_systemStatus $OID_temperature $OID_powerStatus $OID_systemFanStatus $OID_CPUFanStatus $OID_disk $OID_RAID $OID_DSMUpgradeAvailable $OID_Usb 2> /dev/null`
+		syno=$(snmp_query "$SNMPGET" $OID_model $OID_serialNumber $OID_DSMVersion $OID_systemStatus $OID_temperature $OID_powerStatus $OID_systemFanStatus $OID_CPUFanStatus $OID_disk $OID_RAID $OID_DSMUpgradeAvailable $OID_Usb) || snmp_failure
 	fi
 
 	if [ "$OID_disk2" != "" ]; then
-		syno2=`$SNMPGET $SNMPArgs $hostname $OID_disk2 2> /dev/null`
+		syno2=$(snmp_query "$SNMPGET" $OID_disk2) || snmp_failure
 		syno=$(echo "$syno";echo "$syno2";)
 	fi
 
@@ -274,6 +312,17 @@ else
 	systemFanStatus=$(echo "$syno" | grep $OID_systemFanStatus | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
 	CPUFanStatus=$(echo "$syno" | grep $OID_CPUFanStatus | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
 
+
+	if [[ -n "$ClientConfig" ]]; then
+		# Missing optional USB/UPS OIDs are handled by the existing checks.
+		# Mandatory numeric OIDs must not reach Bash arithmetic unchecked.
+		for value in "$systemStatus" "$temperature" "$powerStatus" "$systemFanStatus" "$CPUFanStatus" "$DSMUpgradeAvailable"; do
+			[[ "$value" =~ ^[0-9]+$ ]] || snmp_failure
+		done
+		for value in "$model" "$serialNumber" "$DSMVersion"; do
+			[[ -n "$value" && "$value" != *"No Such"* ]] || snmp_failure
+		done
+	fi
 
 	#Check system status
 	if [ "$systemStatus" = "1" ] ; then
@@ -394,6 +443,10 @@ else
 		diskStatus[$i]=$(echo "$syno" | grep "$OID_diskStatus.$(($i-1)) " | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
 		diskTemp[$i]=$(echo "$syno" | grep "$OID_diskTemp.$(($i-1)) " | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
 
+		if [[ -n "$ClientConfig" ]]; then
+			[[ "${diskStatus[$i]}" =~ ^[0-9]+$ && "${diskTemp[$i]}" =~ ^[0-9]+$ ]] || snmp_failure
+		fi
+
 		case ${diskStatus[$i]} in
 			"1")	diskStatus[$i]="Normal";		;;
 			"2")	diskStatus[$i]="Initialized";		;;
@@ -416,7 +469,7 @@ else
 
 	done  
 
-	syno_diskspace=`$SNMPWALK $SNMPArgs $hostname $OID_Storage 2> /dev/null`
+	syno_diskspace=$(snmp_query "$SNMPWALK" $OID_Storage) || snmp_failure
 
 	#Check all RAID volume status
 	for i in `seq 1 $nbRAID`;
@@ -437,6 +490,10 @@ else
 			storageSize[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSize.${storageID[$i]}" | cut -d "=" -f2 )
 			storageSizeUsed[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSizeUsed.${storageID[$i]}" | cut -d "=" -f2 )
 			storageAllocationUnits[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageAllocationUnits.${storageID[$i]}" | cut -d "=" -f2 )
+			if [[ -n "$ClientConfig" ]]; then
+				[[ "${storageSize[$i]}" =~ ^[[:space:]]*[1-9][0-9]*[[:space:]]*$ &&
+					"${storageSizeUsed[$i]}" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] || snmp_failure
+			fi
 			storagePercentUsed[$i]=$((${storageSizeUsed[$i]} * 100 / ${storageSize[$i]}))
 			storagePercentUsedString[$i]="${storagePercentUsed[$i]}% used"
 			
@@ -453,6 +510,10 @@ else
 			fi
 		fi
 		
+		if [[ -n "$ClientConfig" ]]; then
+			[[ "${RAIDStatus[$i]}" =~ ^[0-9]+$ ]] || snmp_failure
+		fi
+
 		case ${RAIDStatus[$i]} in
 			"1")	RAIDStatus[$i]="Normal";		;;
 			"2")	RAIDStatus[$i]="Repairing";		healthWarningStatus=1;		healthString="$healthString, RAID status (${RAIDName[$i]}): ${RAIDStatus[$i]} ";;

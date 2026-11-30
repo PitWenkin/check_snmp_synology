@@ -41,3 +41,28 @@ Added checks to USB-storage mounting an disk-usage
   ./check_snmp_synology -2 public -h nas.intranet -b 2
   ./check_snmp_synology -2 public -h nas.intranet:10161 
 ```
+
+## SNMPv3 authPriv
+
+Use `-3 DIRECTORY` with a caller-owned directory (0700) containing a
+caller-owned `snmp.conf` (0600). Supply distinct configuration fields for
+authentication and privacy through an editor or a credential manager:
+
+```text
+defSecurityName example-monitor
+defAuthPassphrase "example-auth-passphrase"
+defPrivPassphrase "example-privacy-passphrase"
+```
+
+```sh
+./check_snmp_synology -3 /path/to/private-config -h nas.example.invalid
+```
+
+This mode defaults to SHA-1 (`SHA`) and AES-128 (`AES`). Use
+`-a AUTH_PROTOCOL` and `-x PRIV_PROTOCOL` to select algorithms supported
+by both your Net-SNMP build and the agent. Keep the config directory
+dedicated to this check and manage its lifetime outside the plugin.
+The authPriv subprocesses receive neither passphrase in argv. The legacy
+v2c (`-2`) and authNoPriv (`-u`, `-p`) paths still accept credentials on
+the command line. Transport errors and unusable mandatory authPriv
+responses return CRITICAL without printing Net-SNMP diagnostics.
