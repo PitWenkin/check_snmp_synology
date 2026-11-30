@@ -66,3 +66,8 @@ The authPriv subprocesses receive neither passphrase in argv. The legacy
 v2c (`-2`) and authNoPriv (`-u`, `-p`) paths still accept credentials on
 the command line. Transport errors and unusable mandatory authPriv
 responses return CRITICAL without printing Net-SNMP diagnostics.
+
+The authPriv check requires usable disk and RAID tables. An empty table
+can indicate a diskless or unconfigured NAS, or a restricted SNMP view.
+The check returns CRITICAL because these cases cannot establish hardware
+health. The legacy v2c path keeps its existing empty-table policy.
