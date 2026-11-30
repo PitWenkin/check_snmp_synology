@@ -61,6 +61,7 @@ i=0
 for oid in "$@"; do
     ((++i))
     case $oid in
+        1.3.6.1.4.1.6574.1.5.4.0) value=2 ;;
         "$disk.2.$disk_index") value='"Demo disk"' ;;
         "$disk.3.$disk_index") value='"Demo drive"' ;;
         "$disk.5.$disk_index") value=1; [[ $SCENARIO != disk-fault ]] || value=5 ;;
@@ -133,7 +134,7 @@ done
                 with self.subTest(table=table, problem=problem):
                     result = self.run_check("3", failure=f"{problem}-{table}")
                     self.assertEqual(result.returncode, 2)
-                    self.assertIn(f"No usable Synology {table} table", result.stdout)
+                    self.assertIn(f"no usable synology {table} table", result.stdout.lower())
         self.assertEqual(self.run_check("2", failure="empty-disk").returncode, 0)
 
     def test_usb_arithmetic_requires_valid_values(self):
