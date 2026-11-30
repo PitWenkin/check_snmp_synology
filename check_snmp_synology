@@ -226,6 +226,27 @@ table_indices() {
 	' <<<"$2"
 }
 
+# Net-SNMP may print a leading dot. Match only the complete OID token.
+required_oid_value() {
+	awk -v want="$1" '
+		{
+			key = $1
+			sub(/^\./, "", key)
+			if (key != want) next
+			count++
+			if ($2 != "=") next
+			value = $0
+			sub(/^[[:space:]]*[^[:space:]]+[[:space:]]*=[[:space:]]*/, "", value)
+			sub(/[[:space:]]+$/, "", value)
+		}
+		END {
+			if (count != 1 || value == "" || value == "\"\"" ||
+			    value ~ /^(No Such|End of MIB)/) exit 1
+			print value
+		}
+	' <<<"$2"
+}
+
 snmp_query() {
 	local command=$1
 	shift
@@ -518,8 +539,15 @@ else
 	#Check all RAID volume status
 	for i in `seq 1 $nbRAID`;
 	do
-		RAIDName[$i]=$(echo "$syno" | grep $OID_RAIDName.${raid_indices[i-1]} | cut -d "=" -f2)
-		RAIDStatus[$i]=$(echo "$syno" | grep $OID_RAIDStatus.${raid_indices[i-1]} | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
+		if [[ -n "$ClientConfig" ]]; then
+			RAIDName[$i]=$(required_oid_value "$OID_RAIDName.${raid_indices[i-1]}" "$syno") || snmp_failure
+			RAIDStatus[$i]=$(required_oid_value "$OID_RAIDStatus.${raid_indices[i-1]}" "$syno") || snmp_failure
+			# Preserve the legacy display formatting of the RAID name.
+			RAIDName[$i]=" ${RAIDName[$i]}"
+		else
+			RAIDName[$i]=$(echo "$syno" | grep $OID_RAIDName.${raid_indices[i-1]} | cut -d "=" -f2)
+			RAIDStatus[$i]=$(echo "$syno" | grep $OID_RAIDStatus.${raid_indices[i-1]} | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
+		fi
 		
 		storageName[$i]=$(echo "${RAIDName[$i]}" | sed -e 's/[[:blank:]]//g' | sed -e 's/\"//g' | sed 's/.*/\L&/')
 		
@@ -538,7 +566,7 @@ else
 					    ($2 == mount || $2 == "\"" mount "\"")) print idx
 				}
 			' <<<"$syno_diskspace")
-			if [[ "${storageName[$i]}" =~ ^volume[0-9]+$ &&
+			if [[ ( "${storageName[$i]}" =~ ^volume[0-9]+$ || -n "${storageID[$i]}" ) &&
 			      ! "${storageID[$i]}" =~ ^[0-9]+$ ]]; then
 				snmp_failure
 			fi
@@ -547,12 +575,16 @@ else
 		fi
 		
 		if [ "${storageID[$i]}" != "" ] ; then
-			storageSize[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSize.${storageID[$i]}" | cut -d "=" -f2 )
-			storageSizeUsed[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSizeUsed.${storageID[$i]}" | cut -d "=" -f2 )
-			storageAllocationUnits[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageAllocationUnits.${storageID[$i]}" | cut -d "=" -f2 )
 			if [[ -n "$ClientConfig" ]]; then
-				[[ "${storageSize[$i]}" =~ ^[[:space:]]*[1-9][0-9]*[[:space:]]*$ &&
-					"${storageSizeUsed[$i]}" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] || snmp_failure
+				required_oid_value "$OID_StorageDesc.${storageID[$i]}" "$syno_diskspace" >/dev/null || snmp_failure
+				storageSize[$i]=$(required_oid_value "$OID_StorageSize.${storageID[$i]}" "$syno_diskspace") || snmp_failure
+				storageSizeUsed[$i]=$(required_oid_value "$OID_StorageSizeUsed.${storageID[$i]}" "$syno_diskspace") || snmp_failure
+				[[ "${storageSize[$i]}" =~ ^[1-9][0-9]*$ &&
+				   "${storageSizeUsed[$i]}" =~ ^(0|[1-9][0-9]*)$ ]] || snmp_failure
+			else
+				storageSize[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSize.${storageID[$i]}" | cut -d "=" -f2 )
+				storageSizeUsed[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageSizeUsed.${storageID[$i]}" | cut -d "=" -f2 )
+				storageAllocationUnits[$i]=$(echo "$syno_diskspace" | grep "$OID_StorageAllocationUnits.${storageID[$i]}" | cut -d "=" -f2 )
 			fi
 			storagePercentUsed[$i]=$((${storageSizeUsed[$i]} * 100 / ${storageSize[$i]}))
 			storagePercentUsedString[$i]="${storagePercentUsed[$i]}% used"

@@ -48,8 +48,16 @@ if [[ $0 == *snmpwalk ]]; then
                 empty-raid) exit 0 ;;
                 denied-raid) printf '.%s.2.%s = No Such Instance\n' "$raid" "$raid_index"; exit 0 ;;
             esac
-            printf '.%s.2.%s = "Volume 1"\n' "$raid" "$raid_index" ;;
+            printf '.%s.2.%s = "Volume 1"\n' "$raid" "$raid_index"
+            if [[ $SCENARIO == overlap-* ]]; then printf '%s.2.40 = "Volume 2"\n' "$raid"; fi ;;
         "$storage")
+            if [[ $SCENARIO == overlap-* ]]; then
+                printf '.%s.3.4 = "/volume1"\n%s.3.40 = "/volume2"\n' "$storage" "$storage"
+                printf '.%s.5.4 = 1000\n%s.5.40 = 2000\n.%s.6.40 = 1500\n' "$storage" "$storage" "$storage"
+                if [[ $SCENARIO != overlap-missing ]]; then printf '%s.6.4 = 250\n' "$storage"; fi
+                if [[ $SCENARIO == overlap-duplicate ]]; then printf '.%s.6.4 = 400\n' "$storage"; fi
+                exit 0
+            fi
             printf '.%s.3.40 = "/volume1"\n.%s.4.40 = 4096\n' "$storage" "$storage"
             printf '.%s.5.40 = 1000\n.%s.6.40 = 500\n' "$storage" "$storage" ;;
     esac
@@ -67,7 +75,12 @@ for oid in "$@"; do
         "$disk.5.$disk_index") value=1; [[ $SCENARIO != disk-fault ]] || value=5 ;;
         "$disk.6.$disk_index") value=34 ;;
         "$raid.2.$raid_index") value='"Volume 1"' ;;
-        "$raid.3.$raid_index") value=1; [[ $SCENARIO != raid-fault ]] || value=11 ;;
+        "$raid.3.$raid_index")
+            value=1
+            [[ $SCENARIO != raid-fault ]] || value=11
+            if [[ $SCENARIO == overlap-raid-duplicate ]]; then printf '%s = 1\n' "$oid"; fi ;;
+        "$raid.2.40") value='"Volume 2"' ;;
+        "$raid.3.40") value=1 ;;
         "$storage.3.53") value='"/usb1"' ;;
         "$storage.5.53")
             case $SCENARIO in
@@ -148,6 +161,20 @@ done
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("Invalid USB storage size or usage", result.stdout)
                     self.assertEqual(result.stderr, "")
+
+    def test_overlapping_indices_resolve_the_exact_raid_and_storage_rows(self):
+        result = self.run_check("3", failure="overlap-healthy", extra=("-v",))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"Volume 1" status:Normal 25% used', result.stdout)
+        self.assertIn('"Volume 2" status:Normal 75% used', result.stdout)
+
+    def test_required_rows_reject_missing_or_duplicate_exact_oids(self):
+        for scenario in ("overlap-missing", "overlap-duplicate", "overlap-raid-duplicate"):
+            with self.subTest(scenario=scenario):
+                result = self.run_check("3", failure=scenario)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("CRITICAL - Problem with SNMP request", result.stdout)
+                self.assertEqual(result.stderr, "")
 
     def test_protocol_overrides_are_forwarded(self):
         result = self.run_check("3", protocols=("-a", "SHA-256", "-x", "AES-256"))
