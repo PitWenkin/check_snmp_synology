@@ -19,7 +19,7 @@
 # - UPS information
 # - Storage percentage of use
 #
-# Tested with DSM 5.0, 5.1 & 6.0, 6.2, 7.1, 7.2
+# Tested with DSM 5.0, 5.1 & 6.0, 6.2, 7.1, 7.2, 7.4
 #---------------------------------------------------
 # Based on http://ukdl.synology.com/download/Document/MIBGuide/Synology_DiskStation_MIB_Guide.pdf 
 #---------------------------------------------------
