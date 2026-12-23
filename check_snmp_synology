@@ -19,7 +19,7 @@
 # - UPS information
 # - Storage percentage of use
 #
-# Tested with DSM 5.0, 5.1 & 6.0, 6.2, 7.1, 7.2
+# Tested with DSM 5.0, 5.1 & 6.0, 6.2, 7.1, 7.2, 7.4
 #---------------------------------------------------
 # Based on http://ukdl.synology.com/download/Document/MIBGuide/Synology_DiskStation_MIB_Guide.pdf 
 #---------------------------------------------------
@@ -545,8 +545,8 @@ else
 			# Preserve the legacy display formatting of the RAID name.
 			RAIDName[$i]=" ${RAIDName[$i]}"
 		else
-			RAIDName[$i]=$(echo "$syno" | grep $OID_RAIDName.${raid_indices[i-1]} | cut -d "=" -f2)
-			RAIDStatus[$i]=$(echo "$syno" | grep $OID_RAIDStatus.${raid_indices[i-1]} | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
+			RAIDName[$i]=$(echo "$syno" | grep "$OID_RAIDName.${raid_indices[i-1]} =" | cut -d "=" -f2)
+			RAIDStatus[$i]=$(echo "$syno" | grep "$OID_RAIDStatus.${raid_indices[i-1]} =" | cut -d "=" -f2 | sed 's/^[ \t]*//;s/[ \t]*$//')
 		fi
 		
 		storageName[$i]=$(echo "${RAIDName[$i]}" | sed -e 's/[[:blank:]]//g' | sed -e 's/\"//g' | sed 's/.*/\L&/')
@@ -571,7 +571,7 @@ else
 				snmp_failure
 			fi
 		else
-			storageID[$i]=$(echo "$syno_diskspace" | grep "= \"\?/${storageName[$i]}\"\??" | cut -d "=" -f1 | rev | cut -d "." -f1 | rev)
+			storageID[$i]=$(echo "$syno_diskspace" | grep "= \"\?/${storageName[$i]}\?\"" | cut -d "=" -f1 | rev | cut -d "." -f1 | rev)
 		fi
 		
 		if [ "${storageID[$i]}" != "" ] ; then
